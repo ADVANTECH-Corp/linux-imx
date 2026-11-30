@@ -334,9 +334,9 @@ static int msp430_wdt_i2c_probe(struct i2c_client *client)
 		return ret;
 	}
 
-	msleep(10);
-	gpio_direction_output(msp430_wdt->gpio_wdt_ping, 1);
-	msp430_wdt->wdt_ping_status=1;
+	//msleep(10);
+	//gpio_direction_output(msp430_wdt->gpio_wdt_ping, 1);
+	msp430_wdt->wdt_ping_status=0;
 
 	msp430_wdt->wdog.timeout  = clamp_t(unsigned, timeout, 1, MSP430_WDT_MAX_TIME);
 	if (msp430_wdt->wdog.timeout != timeout)
@@ -385,7 +385,7 @@ static int msp430_wdt_i2c_probe(struct i2c_client *client)
 	return watchdog_register_device(&msp430_wdt->wdog);
 }
 
-static void __exit msp430_wdt_i2c_remove(struct i2c_client *client)
+static void msp430_wdt_i2c_remove(struct i2c_client *client)
 {
 	struct msp430_wdt_dev *msp430_wdt = i2c_get_clientdata(client);
 
