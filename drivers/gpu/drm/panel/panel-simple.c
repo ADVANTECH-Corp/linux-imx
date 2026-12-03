@@ -5843,6 +5843,35 @@ static const struct panel_desc_dsi auo_g101ean02 = {
 	.format = MIPI_DSI_FMT_RGB888,
 	.lanes = 4,
 };
+
+static const struct drm_display_mode tianma_p1210xgf1ma00_mode = {
+	.clock = 65000,
+	.hdisplay = 1024,
+	.hsync_start = 1024 + 24,
+	.hsync_end = 1024 + 24 + 136,
+	.htotal = 1024 + 24 + 136 + 160,
+	.vdisplay = 768,
+	.vsync_start = 768 + 3,
+	.vsync_end = 768 + 3 + 6,
+	.vtotal = 768 + 3 + 6 + 29,
+};
+
+static const struct panel_desc_dsi tianma_p1210xgf1ma00 = {
+	.desc = {
+		.modes = &tianma_p1210xgf1ma00_mode,
+		.num_modes = 1,
+		.bpc = 8,
+		.size = {
+			.width = 246,
+			.height = 184,
+		},
+		.bus_format = MEDIA_BUS_FMT_RGB888_1X24,
+		.connector_type = DRM_MODE_CONNECTOR_DSI,
+	},
+	.flags = MIPI_DSI_MODE_VIDEO | MIPI_DSI_MODE_VIDEO_BURST | MIPI_DSI_MODE_LPM | MIPI_DSI_MODE_NO_EOT_PACKET,
+	.format = MIPI_DSI_FMT_RGB888,
+	.lanes = 4,
+};
 #endif
 
 static const struct drm_display_mode auo_b080uan01_mode = {
@@ -6055,6 +6084,9 @@ static const struct of_device_id dsi_of_match[] = {
 #ifdef CONFIG_ARCH_ADVANTECH
 		.compatible = "auo,g101ean02",
 		.data = &auo_g101ean02
+	}, {
+		.compatible = "tianma,p1210xgf1ma00",
+		.data = &tianma_p1210xgf1ma00
 	}, {
 #endif
 		.compatible = "boe,tv080wum-nl0",
