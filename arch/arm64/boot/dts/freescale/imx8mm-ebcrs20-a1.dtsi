@@ -343,11 +343,11 @@
 			reg = <2>;
 			#address-cells = <1>;
 			#size-cells = <0>;
-			light_sensor@44 {
-				compatible = "ti,opt3001";
-				status = "okay";
-				reg = <0x44>;
-				min-brightness = <10>;
+			light_sensor: tsl2572@39 {
+                                compatible = "amstaos,tsl2572";
+                                status = "okay";
+                                reg = <0x39>;
+			        min-brightness = <10>;
 			};
 		};
 

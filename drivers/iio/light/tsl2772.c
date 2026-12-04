@@ -23,6 +23,8 @@
 #include <linux/iio/sysfs.h>
 #include <linux/platform_data/tsl2772.h>
 #include <linux/regulator/consumer.h>
+#include <linux/backlight.h>
+#include <linux/workqueue.h>
 
 /* Cal defs */
 #define PROX_STAT_CAL			0
@@ -169,6 +171,9 @@ struct tsl2772_chip {
 	struct mutex prox_mutex;
 	struct mutex als_mutex;
 	struct i2c_client *client;
+	struct iio_dev *indio_dev;
+	struct delayed_work light_work;
+	int smooth_lux;
 	struct regulator_bulk_data supplies[TSL2772_NUM_SUPPLIES];
 	u16 prox_data;
 	struct tsl2772_als_info als_cur_info;
@@ -242,8 +247,8 @@ static const struct tsl2772_lux *tsl2772_default_lux_table_group[] = {
 };
 
 static const struct tsl2772_settings tsl2772_default_settings = {
-	.als_time = 255, /* 2.72 / 2.73 ms */
-	.als_gain = 0,
+	.als_time = 219, /* ~101 ms */
+	.als_gain = 2,   /* 16x gain */
 	.prox_time = 255, /* 2.72 / 2.73 ms */
 	.prox_gain = 0,
 	.wait_time = 255,
@@ -816,6 +821,8 @@ static int tsl2772_chip_on(struct iio_dev *indio_dev)
 static int tsl2772_chip_off(struct iio_dev *indio_dev)
 {
 	struct tsl2772_chip *chip = iio_priv(indio_dev);
+
+	cancel_delayed_work_sync(&chip->light_work);
 
 	/* turn device off */
 	chip->tsl2772_chip_status = TSL2772_CHIP_SUSPENDED;
@@ -1751,6 +1758,68 @@ static const struct tsl2772_chip_info tsl2772_chip_info_tbl[] = {
 	},
 };
 
+#define TSL2772_MAX_LUX_MAP	400	/* 400 Lux 对应满亮度（适配室内灯光，强光可调大至 800~1000） */
+#define TSL2772_MIN_BL_PCT	15	/* 最暗保留 15% 底光（反向 PWM 下对应最大值的 85%） */
+#define TSL2772_BL_DEADBAND	2	/* 亮度变化小于 2 级时不刷新，防止临界点闪烁 */
+
+static void tsl2772_light_work(struct work_struct *work)
+{
+	struct tsl2772_chip *chip = container_of(work, struct tsl2772_chip,
+						 light_work.work);
+	struct backlight_device *bd;
+	int raw_lux, max_bl, normal_bl, target_bl, min_visible, diff;
+
+	if (chip->tsl2772_chip_status != TSL2772_CHIP_WORKING) {
+		if (tsl2772_chip_on(chip->indio_dev) < 0)
+			goto reschedule;
+	}
+
+	raw_lux = tsl2772_get_lux(chip->indio_dev);
+	if (raw_lux < 0)
+		goto reschedule;
+
+	/* 1. 平滑滤波：首次直接赋值，后续采用 1/4 新值 + 3/4 历史值阻尼平滑 */
+	if (chip->smooth_lux < 0)
+		chip->smooth_lux = raw_lux;
+	else
+		chip->smooth_lux = (chip->smooth_lux * 3 + raw_lux) / 4;
+
+	bd = backlight_device_get_by_name("backlight@0");
+	if (!bd)
+		goto reschedule;
+
+	max_bl = bd->props.max_brightness;
+	if (chip->smooth_lux > TSL2772_MAX_LUX_MAP)
+		chip->smooth_lux = TSL2772_MAX_LUX_MAP;
+
+	/* 2. 灵敏度映射 + 极性反转补偿（0 最亮，max_bl 最暗） */
+	normal_bl = (chip->smooth_lux * max_bl) / TSL2772_MAX_LUX_MAP;
+	target_bl = max_bl - normal_bl;
+	if (target_bl < 1)
+		target_bl = 1;
+
+	/* 3. 限制最暗底光上限 */
+	min_visible = (max_bl * (100 - TSL2772_MIN_BL_PCT)) / 100;
+	if (target_bl > min_visible)
+		target_bl = min_visible;
+
+	/* 4. 迟滞防抖：仅当目标亮度与当前亮度差值超过死区（或已达边界）时才写入 */
+	mutex_lock(&bd->ops_lock);
+	diff = abs(bd->props.brightness - target_bl);
+	if (diff >= TSL2772_BL_DEADBAND ||
+	    (bd->props.brightness != target_bl && (target_bl == 1 || target_bl == min_visible))) {
+		bd->props.brightness = target_bl;
+		backlight_update_status(bd);
+	}
+	mutex_unlock(&bd->ops_lock);
+
+	put_device(&bd->dev);
+
+reschedule:
+	/* 缩短轮询周期至 250ms 配合平滑滤波，实现无级渐变效果 */
+	schedule_delayed_work(&chip->light_work, msecs_to_jiffies(250));
+}
+
 static int tsl2772_probe(struct i2c_client *clientp)
 {
 	const struct i2c_device_id *id = i2c_client_get_device_id(clientp);
@@ -1764,6 +1833,8 @@ static int tsl2772_probe(struct i2c_client *clientp)
 
 	chip = iio_priv(indio_dev);
 	chip->client = clientp;
+	chip->indio_dev = indio_dev;
+	chip->smooth_lux = -1;
 	i2c_set_clientdata(clientp, indio_dev);
 
 	chip->supplies[TSL2772_SUPPLY_VDD].supply = "vdd";
@@ -1851,11 +1922,15 @@ static int tsl2772_probe(struct i2c_client *clientp)
 	if (ret < 0)
 		return ret;
 
+	INIT_DELAYED_WORK(&chip->light_work, tsl2772_light_work);
+
 	ret = devm_add_action_or_reset(&clientp->dev,
 					tsl2772_chip_off_action,
 					indio_dev);
 	if (ret < 0)
 		return ret;
+
+	schedule_delayed_work(&chip->light_work, msecs_to_jiffies(1000));
 
 	return devm_iio_device_register(&clientp->dev, indio_dev);
 }
@@ -1882,9 +1957,16 @@ static int tsl2772_resume(struct device *dev)
 	if (ret < 0)
 		return ret;
 
-	usleep_range(TSL2772_BOOT_MIN_SLEEP_TIME, TSL2772_BOOT_MAX_SLEEP_TIME);
+	msleep(30);
 
-	return tsl2772_chip_on(indio_dev);
+	ret = tsl2772_chip_on(indio_dev);
+	if (ret < 0)
+		dev_warn(dev, "tsl2772_chip_on failed on resume (%d), retrying in workqueue\n", ret);
+
+	chip->smooth_lux = -1;
+	schedule_delayed_work(&chip->light_work, msecs_to_jiffies(500));
+
+	return 0;
 }
 
 static const struct i2c_device_id tsl2772_idtable[] = {
