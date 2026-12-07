@@ -309,6 +309,7 @@ struct cp210x_port_private {
 	bool			dtr;
 	bool			rts;
 #ifdef CONFIG_ARCH_ADVANTECH
+	int baud;
 	int tx_delay_ms;
 	struct delayed_work dir_work;
 	struct usb_serial_port *port;
@@ -2014,9 +2015,30 @@ static void cp210x_rs485_dir_work(struct work_struct *work)
     struct cp210x_port_private *port_priv =
         container_of(work, struct cp210x_port_private, dir_work.work);
     struct cp210x_serial_private *ser_priv = usb_get_serial_data(port_priv->port->serial);
+	unsigned int pending;
+	unsigned long char_us, expire;
+	int ret;
 
     if(port_priv->bInterfaceNumber == SCI_RS485_PORT_INDEX)
+	{
+		char_us = DIV_ROUND_UP(10UL * 1000000UL, port_priv->baud);
+		expire = jiffies + msecs_to_jiffies(30);
+		for (;;) {
+			ret = cp210x_get_tx_queue_byte_count(port_priv->port, &pending);
+			if (ret < 0)
+				break;
+			if (pending == 0)
+				break;
+			if (time_after(jiffies, expire)) {
+				dev_warn(&port_priv->port->dev, "RS485: FIFO drain timeout, pending=%u\n", pending);
+				break;
+			}
+			usleep_range(500, 1000);
+		}
+
+		usleep_range(char_us + 300, char_us + 500);
 		cp210x_gpio_set(&ser_priv->gc, SCI_RS485_GPIO_INDEX, SCI_RS485_GPIO_ACTIVE ? 0 : 1);
+	} 
 }
 
 static void cp210x_rs485_write_complete(struct urb *urb)
@@ -2030,7 +2052,7 @@ static void cp210x_rs485_write_complete(struct urb *urb)
         usb_serial_generic_write_bulk_callback(urb);
 
     if(port_priv->bInterfaceNumber == SCI_RS485_PORT_INDEX)
-        mod_delayed_work(system_wq, &port_priv->dir_work, msecs_to_jiffies(port_priv->tx_delay_ms));
+        mod_delayed_work(system_wq, &port_priv->dir_work, 0);
 }
 
 static int cp210x_rs485_write(struct tty_struct *tty,
@@ -2041,22 +2063,15 @@ static int cp210x_rs485_write(struct tty_struct *tty,
 	struct cp210x_port_private *port_priv = usb_get_serial_port_data(port);
 	int ret;
 	unsigned int bits = tty_get_frame_size(tty->termios.c_cflag);
-	unsigned int baud = tty_get_baud_rate(tty);
 
 	if(port_priv->bInterfaceNumber == SCI_RS485_PORT_INDEX) {
 		cp210x_gpio_set(&ser_priv->gc, SCI_RS485_GPIO_INDEX, SCI_RS485_GPIO_ACTIVE ? 1 : 0);
-		mdelay(2);
+		port_priv->baud = tty_get_baud_rate(tty);
+		port_priv->baud = port_priv->baud ? port_priv->baud : 9600;
+		port_priv->tx_delay_ms = (count * bits * 1000) / port_priv->baud;
 	}
-	port_priv->tx_delay_ms = (count * bits * 1000) / baud + 2;
 
 	ret = usb_serial_generic_write(tty, port, buf, count);
-
-#if 0
-	if(port_priv->bInterfaceNumber == SCI_RS485_PORT_INDEX) {
-		mdelay(port_priv->tx_delay_ms);
-		cp210x_gpio_set(&ser_priv->gc, SCI_RS485_GPIO_INDEX, SCI_RS485_GPIO_ACTIVE ? 0 : 1);
-	}
-#endif
 
 	return ret;
 }
@@ -2080,6 +2095,7 @@ static int cp210x_port_probe(struct usb_serial_port *port)
 {
 	struct usb_serial *serial = port->serial;
 	struct cp210x_port_private *port_priv;
+	struct cp210x_serial_private *ser_priv = usb_get_serial_data(serial);
 
 	port_priv = kzalloc(sizeof(*port_priv), GFP_KERNEL);
 	if (!port_priv)
@@ -2098,6 +2114,8 @@ static int cp210x_port_probe(struct usb_serial_port *port)
 	port_priv->port = port;
 	port_priv->tx_delay_ms = 20;
 	INIT_DELAYED_WORK(&port_priv->dir_work, cp210x_rs485_dir_work);
+	if(port_priv->bInterfaceNumber == SCI_RS485_PORT_INDEX)
+		cp210x_gpio_set(&ser_priv->gc, SCI_RS485_GPIO_INDEX, SCI_RS485_GPIO_ACTIVE ? 0 : 1);
 #endif
 
 	usb_set_serial_port_data(port, port_priv);
