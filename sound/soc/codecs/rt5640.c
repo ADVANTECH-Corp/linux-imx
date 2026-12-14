@@ -1840,9 +1840,11 @@ static int rt5640_set_dai_sysclk(struct snd_soc_dai *dai,
 
 	switch (clk_id) {
 	case RT5640_SCLK_S_MCLK:
-		ret = clk_set_rate(rt5640->mclk, freq);
-		if (ret)
-			return ret;
+		if (rt5640->mclk) {
+			ret = clk_set_rate(rt5640->mclk, freq);
+			if (ret)
+				return ret;
+		}
 
 		reg_val |= RT5640_SCLK_SRC_MCLK;
 		break;
@@ -1940,10 +1942,12 @@ static int rt5640_mute(struct snd_soc_dai *dai, int mute, int direction)
 	if (direction != SNDRV_PCM_STREAM_PLAYBACK)
 		return 0;
 
-	if (!rt5640->amp_mute_gpio)
-		return 0;
+	if (rt5640->amp_mute_gpio)
+		gpiod_set_value_cansleep(rt5640->amp_mute_gpio, mute ? 0 : 1);
 
-	gpiod_set_value_cansleep(rt5640->amp_mute_gpio, mute ? 0 : 1);
+	if (rt5640->earphone_shdn_gpio)
+		gpiod_set_value_cansleep(rt5640->earphone_shdn_gpio,
+					 mute ? 0 : 1);
 
 	return 0;
 }
@@ -1968,11 +1972,20 @@ static int rt5640_set_bias_level(struct snd_soc_component *component,
 		 * enable it.
 		 */
 		if (snd_soc_component_get_bias_level(component) == SND_SOC_BIAS_ON) {
-			clk_disable_unprepare(rt5640->mclk);
+#ifndef CONFIG_ARCH_ADVANTECH
+			if (rt5640->mclk)
+#endif
+				clk_disable_unprepare(rt5640->mclk);
 		} else {
-			ret = clk_prepare_enable(rt5640->mclk);
-			if (ret)
-				return ret;
+#ifndef CONFIG_ARCH_ADVANTECH
+			if (rt5640->mclk) {
+#endif
+				ret = clk_prepare_enable(rt5640->mclk);
+				if (ret)
+					return ret;
+#ifndef CONFIG_ARCH_ADVANTECH
+			}
+#endif
 		}
 		break;
 
@@ -3037,6 +3050,22 @@ static int rt5640_i2c_probe(struct i2c_client *i2c)
 	if (rt5640->amp_mute_gpio) {
 		gpiod_set_consumer_name(rt5640->amp_mute_gpio, "RT5640 amp mute");
 		gpiod_set_value_cansleep(rt5640->amp_mute_gpio, 0);
+	}
+
+	rt5640->earphone_shdn_gpio = devm_gpiod_get_optional(&i2c->dev,
+							     "earphone-shdn",
+							     GPIOD_OUT_LOW);
+	if (IS_ERR(rt5640->earphone_shdn_gpio)) {
+		ret = PTR_ERR(rt5640->earphone_shdn_gpio);
+		dev_err(&i2c->dev,
+			"Failed to get earphone shutdown GPIO: %d\n", ret);
+		return ret;
+	}
+
+	if (rt5640->earphone_shdn_gpio) {
+		gpiod_set_consumer_name(rt5640->earphone_shdn_gpio,
+					"RT5640 earphone shutdown");
+		gpiod_set_value_cansleep(rt5640->earphone_shdn_gpio, 0);
 	}
 #endif
 

@@ -316,10 +316,9 @@
 				#sound-dai-cells = <0>;
 				compatible = "realtek,rt5640";
 				reg = <0x1c>;
-				clocks = <&clk IMX8MM_CLK_SAI1_ROOT>;
-				clock-names = "mclk";
 				pinctrl-0 = <&pinctrl_codec_mute>;
 				amp-mute-gpio = <&gpio4 29 GPIO_ACTIVE_HIGH>;
+				earphone-shdn-gpio = <&gpio3 19 GPIO_ACTIVE_HIGH>;
 				// interrupt-parent = <&gpio5>;
 				// interrupts = <12 IRQ_TYPE_LEVEL_HIGH>;
 				// pinctrl-names = "default";
@@ -419,7 +418,6 @@
              <&clk IMX8MM_CLK_DUMMY>, <&clk IMX8MM_AUDIO_PLL1_OUT>,
              <&clk IMX8MM_AUDIO_PLL2_OUT>;
     clock-names = "bus", "mclk0", "mclk1", "mclk2", "mclk3", "pll8k", "pll11k";
-
     status = "okay";
 };
 
@@ -646,6 +644,7 @@
 	pinctrl_codec_mute: codec_mute  {
 		fsl,pins = <
 			MX8MM_IOMUXC_SAI3_RXC_GPIO4_IO29	0x116	/* AMP_MUTE */
+			MX8MM_IOMUXC_SAI5_RXFS_GPIO3_IO19		0x116	/* EAR_PHONE_SHDN */
 		>;
 	};
 
