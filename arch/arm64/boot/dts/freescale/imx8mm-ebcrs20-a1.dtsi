@@ -456,6 +456,7 @@
 
 &usbotg1 {
 	dr_mode = "host";
+	wakeup-source;
 	status = "okay";
 };
 

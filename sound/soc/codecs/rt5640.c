@@ -1840,11 +1840,15 @@ static int rt5640_set_dai_sysclk(struct snd_soc_dai *dai,
 
 	switch (clk_id) {
 	case RT5640_SCLK_S_MCLK:
+#ifdef CONFIG_ARCH_ADVANTECH
 		if (rt5640->mclk) {
+#endif
 			ret = clk_set_rate(rt5640->mclk, freq);
 			if (ret)
 				return ret;
+#ifdef CONFIG_ARCH_ADVANTECH
 		}
+#endif
 
 		reg_val |= RT5640_SCLK_SRC_MCLK;
 		break;
@@ -1972,18 +1976,18 @@ static int rt5640_set_bias_level(struct snd_soc_component *component,
 		 * enable it.
 		 */
 		if (snd_soc_component_get_bias_level(component) == SND_SOC_BIAS_ON) {
-#ifndef CONFIG_ARCH_ADVANTECH
+#ifdef CONFIG_ARCH_ADVANTECH
 			if (rt5640->mclk)
 #endif
 				clk_disable_unprepare(rt5640->mclk);
 		} else {
-#ifndef CONFIG_ARCH_ADVANTECH
+#ifdef CONFIG_ARCH_ADVANTECH
 			if (rt5640->mclk) {
 #endif
 				ret = clk_prepare_enable(rt5640->mclk);
 				if (ret)
 					return ret;
-#ifndef CONFIG_ARCH_ADVANTECH
+#ifdef CONFIG_ARCH_ADVANTECH
 			}
 #endif
 		}

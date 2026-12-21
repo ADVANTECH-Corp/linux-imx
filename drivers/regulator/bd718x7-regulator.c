@@ -46,24 +46,53 @@
 #define BD71837_LDO6_STARTUP_TIME  400
 #define BD71837_LDO7_STARTUP_TIME  530
 
+#ifdef CONFIG_ARCH_ADVANTECH
+int usb_wakeup_in_suspend = 0;
+static int __init usb_wakeup_setup(char *buf)
+{
+	usb_wakeup_in_suspend = 1;
+
+	if (buf)
+		usb_wakeup_in_suspend = simple_strtol(buf, NULL, 16);
+
+	return 0;
+}
+early_param("usb_wakeup", usb_wakeup_setup);
+#endif
+
 static struct regmap *suspend_regmap;
 static int bd718xx_suspend(struct device *dev)
 {
+#ifndef CONFIG_ARCH_ADVANTECH
 			if(suspend_regmap)
 				return regmap_update_bits(suspend_regmap, BD718XX_REG_2ND_NODVS_BUCK_CTRL, 0x03, 0x02);
 			else
                        return 0;
                }
+#else
+	if(!usb_wakeup_in_suspend && suspend_regmap)
+		return regmap_update_bits(suspend_regmap, BD718XX_REG_2ND_NODVS_BUCK_CTRL, 0x03, 0x02);
+	else
+		return 0;
+}
+#endif
 
 static int bd718xx_resume(struct device *dev)
 {
+#ifndef CONFIG_ARCH_ADVANTECH
 		if(suspend_regmap) {
         	regmap_update_bits(suspend_regmap, BD718XX_REG_2ND_NODVS_BUCK_CTRL, 0x03, 0x00);
 			//msleep(10);
 }
-
+#else
+	if(!usb_wakeup_in_suspend && suspend_regmap) {
+		regmap_update_bits(suspend_regmap, BD718XX_REG_2ND_NODVS_BUCK_CTRL, 0x03, 0x00);
+		//msleep(10);
+	}
+#endif
                return 0;
 }
+
 
 /*
  * BD718(37/47/50) have two "enable control modes". ON/OFF can either be

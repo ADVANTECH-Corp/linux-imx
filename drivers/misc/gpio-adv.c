@@ -23,6 +23,7 @@
 
 struct misc_adv_gpio {
 	struct gpio_descs *sleep_gpios;
+    struct gpio_descs *usb_wakeup_gpios;
     struct gpio_desc *minipcie_reset_gpio;
 	int timing_interval;
 };
@@ -104,6 +105,14 @@ static int misc_adv_gpio_probe(struct platform_device *pdev)
         }
     }
 
+    priv->usb_wakeup_gpios = devm_gpiod_get_array_optional(dev, "usb-wakeup", GPIOD_ASIS);
+    if (!IS_ERR(priv->usb_wakeup_gpios) && priv->usb_wakeup_gpios)
+    {
+        for (i = 0; i < priv->usb_wakeup_gpios->ndescs; i++) {
+            gpiod_direction_output(priv->usb_wakeup_gpios->desc[i], 1);
+        }
+    }
+
     priv->minipcie_reset_gpio = devm_gpiod_get_optional(dev, "minipcie-reset", GPIOD_OUT_HIGH);
 
     // reset-gpios
@@ -145,6 +154,7 @@ static int misc_adv_gpio_probe(struct platform_device *pdev)
 	return 0;
 }
 
+extern int usb_wakeup_in_suspend;
 static int adv_gpio_suspend_resume(struct device *dev, int mode)
 {
     struct misc_adv_gpio *priv = dev_get_drvdata(dev);
@@ -157,6 +167,15 @@ static int adv_gpio_suspend_resume(struct device *dev, int mode)
                 gpiod_direction_output(priv->sleep_gpios->desc[i], 1);
             else
                 gpiod_direction_output(priv->sleep_gpios->desc[priv->sleep_gpios->ndescs-1-i], 0);
+        }
+    }
+    if (!usb_wakeup_in_suspend && !IS_ERR(priv->usb_wakeup_gpios) && priv->usb_wakeup_gpios)
+    {
+        for (i = 0; i < priv->usb_wakeup_gpios->ndescs; i++) {
+            if(mode)
+                gpiod_direction_output(priv->usb_wakeup_gpios->desc[i], 1);
+            else
+                gpiod_direction_output(priv->usb_wakeup_gpios->desc[priv->usb_wakeup_gpios->ndescs-1-i], 0);
         }
     }
 	return 0;
