@@ -76,3 +76,4 @@ obj-y				+= keba/
 obj-y				+= amd-sbi/
 obj-$(CONFIG_MISC_RP1)		+= rp1/
 obj-$(CONFIG_ARCH_ADVANTECH)    += gpio-adv.o
+obj-$(CONFIG_TCA9538_P0_SYNC) += tca9538_p0_sync.o

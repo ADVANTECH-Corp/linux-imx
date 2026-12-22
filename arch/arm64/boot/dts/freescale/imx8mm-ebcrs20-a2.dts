@@ -109,14 +109,22 @@
 		};
 	};
 
-
-
+	tca9538_p0_sync: tca9538-p0-sync {
+		compatible = "advantech,tca9538-p0-sync";
+		pinctrl-names = "default";
+		pinctrl-0 = <&pinctrl_sai2_irq>;
+		trigger-gpios = <&gpio4 26 GPIO_ACTIVE_HIGH>;   /* AC22: SAI2_TXD0 -> GPIO4_IO26 */
+		p0-gpios = <&gpio_exp1 0 GPIO_ACTIVE_HIGH>;      /* U14: PCA9538@0x73 P0 */
+		debounce-ms = <20>;
+		init-delay-ms = <100>;
+		status = "okay";
+	};
 
 	misc-adv-gpio {
 		compatible = "misc-adv-gpio";
 		pinctrl-names = "default";
 		pinctrl-0 = <&adv_gpio_pinmux>;
-		timing-interval = <200>;
+		timing-interval = <300>;
 		minipcie-reset-gpios = <&gpio3 24 GPIO_ACTIVE_LOW>;
 		en-gpios = <&gpio4 0 GPIO_ACTIVE_HIGH>;
 		reset-gpios = < >;
@@ -125,10 +133,12 @@
 					<&gpio5 10 GPIO_ACTIVE_HIGH>,<&gpio1 10 GPIO_ACTIVE_HIGH>,<&gpio1 0 GPIO_ACTIVE_HIGH>,
 					<&gpio1 11 GPIO_ACTIVE_HIGH>,<&gpio1 1 GPIO_ACTIVE_HIGH>,
 					<&gpio3 20 GPIO_ACTIVE_HIGH>,<&gpio5 7 GPIO_ACTIVE_HIGH>,<&gpio3 19 GPIO_ACTIVE_HIGH>,
-					<&gpio1 6 GPIO_ACTIVE_HIGH>,<&gpio3 23 GPIO_ACTIVE_HIGH>,
+					<&gpio3 23 GPIO_ACTIVE_HIGH>,
 					<&gpio2 9 GPIO_ACTIVE_HIGH>,<&gpio2 10 GPIO_ACTIVE_HIGH>,
 					<&gpio5 25 GPIO_ACTIVE_HIGH>,
 					<&gpio2 11 GPIO_ACTIVE_HIGH>;
+		minicard-pwr-en-gpios = <&gpio1 6 GPIO_ACTIVE_HIGH>;
+		minicard-reboot-gpios = <&gpio1 8 GPIO_ACTIVE_HIGH>;
 		input-gpios = < >;
 		dual-gpios = < >;
 	};
@@ -289,6 +299,12 @@
 
 
 &iomuxc {
+        pinctrl_sai2_irq: sai2irqgrp {
+		fsl,pins = <
+			MX8MM_IOMUXC_SAI2_TXD0_GPIO4_IO26	0x156
+		>;
+	};
+
         pinctrl_hog: hoggrp {
 		fsl,pins = <
 			MX8MM_IOMUXC_ECSPI2_MOSI_GPIO5_IO11		0x116	/* MAC_RXER */
@@ -354,8 +370,7 @@
 
 			MX8MM_IOMUXC_SD1_DATA4_GPIO2_IO6		0x41	/* SD1_INT */
 
-			MX8MM_IOMUXC_GPIO1_IO08_GPIO1_IO8		0x41    /* W_WCI-2_OUT_1V8 */
-			MX8MM_IOMUXC_SAI2_TXD0_GPIO4_IO26		0x41    /* W_WCI-2_IN_1V8 */
+			MX8MM_IOMUXC_GPIO1_IO08_GPIO1_IO8		0x101    /* W_WCI-2_OUT_1V8 */
 			MX8MM_IOMUXC_SD1_DATA5_GPIO2_IO7		0x41    /* W_PDN_3V3 */
 
 			MX8MM_IOMUXC_SAI1_RXC_GPIO4_IO1		    0x41	/* WIFI_PWR_EN */
@@ -491,7 +506,7 @@
 			MX8MM_IOMUXC_SAI5_RXC_GPIO3_IO20		0x116	/* AUDIO_GAN1 */
 			MX8MM_IOMUXC_ECSPI1_MOSI_GPIO5_IO7		0x116	/* AUDIO_GAN0 */
 
-			MX8MM_IOMUXC_GPIO1_IO06_GPIO1_IO6		0x41    /* MINICARD_PWR_EN */
+			MX8MM_IOMUXC_GPIO1_IO06_GPIO1_IO6		0x101    /* MINICARD_PWR_EN */
 			MX8MM_IOMUXC_SAI5_RXD1_GPIO3_IO22		0x41    /* MINICARD_DET# */
 			MX8MM_IOMUXC_SAI5_RXD2_GPIO3_IO23		0x41    /* MINICARD_W_DIS# */
 			MX8MM_IOMUXC_SAI5_RXD3_GPIO3_IO24		0x41    /* MINICARD_RESET# */

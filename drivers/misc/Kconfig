@@ -644,6 +644,14 @@ config MCHP_LAN966X_PCI
 	    - lan966x-miim (MDIO_MSCC_MIIM)
 	    - lan966x-switch (LAN966X_SWITCH)
 
+config TCA9538_P0_SYNC
+	tristate "i.MX8MM SAI2_TXD0 and TCA9538 P0 Sync Control Driver"
+	depends on GPIOLIB && OF
+	select GPIO_PCA953X
+	select I2C_MUX_PCA954x
+	help
+	  Sync SAI2_TXD0 state to U14 PCA9538 P0 and trigger minipcie_reset before 4G USB init.
+
 source "drivers/misc/c2port/Kconfig"
 source "drivers/misc/eeprom/Kconfig"
 source "drivers/misc/cb710/Kconfig"

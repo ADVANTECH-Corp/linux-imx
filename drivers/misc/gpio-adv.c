@@ -18,12 +18,16 @@
 #include <linux/of.h>
 #include <linux/of_platform.h>
 #include <linux/device.h>
+#include <linux/mutex.h>
 
 #define MISC_ADV_GPIO_MODNAME		"misc-adv-gpio"
 
 struct misc_adv_gpio {
 	struct gpio_descs *sleep_gpios;
     struct gpio_desc *minipcie_reset_gpio;
+    struct gpio_desc *minicard_pwr_en_gpio;
+    struct gpio_desc *minicard_reboot_gpio;
+    struct mutex lock;
 	int timing_interval;
 };
 
@@ -36,22 +40,126 @@ static struct device *misc_find_pmic_device(void)
     return bus_find_device(&platform_bus_type, NULL, NULL, pmic_match);
 }
 
+static struct misc_adv_gpio *g_misc_adv_gpio = NULL;
+
+int misc_adv_trigger_minicard_reboot(void)
+{
+	if (!g_misc_adv_gpio || IS_ERR_OR_NULL(g_misc_adv_gpio->minicard_reboot_gpio))
+		return -ENODEV;
+
+	if (!mutex_trylock(&g_misc_adv_gpio->lock)) {
+		pr_warn("misc-adv-gpio: [REBOOT] Operation in progress, ignoring duplicate trigger.\n");
+		return -EBUSY;
+	}
+
+	gpiod_set_value_cansleep(g_misc_adv_gpio->minicard_reboot_gpio, 0);
+	msleep(20);
+	gpiod_set_value_cansleep(g_misc_adv_gpio->minicard_reboot_gpio, 1);
+	msleep(g_misc_adv_gpio->timing_interval);
+	gpiod_set_value_cansleep(g_misc_adv_gpio->minicard_reboot_gpio, 0);
+
+	mutex_unlock(&g_misc_adv_gpio->lock);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(misc_adv_trigger_minicard_reboot);
+
+bool misc_adv_gpio_is_ready(void)
+{
+	return (g_misc_adv_gpio != NULL);
+}
+EXPORT_SYMBOL_GPL(misc_adv_gpio_is_ready);
+
 static ssize_t minipcie_reset_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
 {
-    struct misc_adv_gpio *priv = dev_get_drvdata(dev);
+	struct misc_adv_gpio *priv = dev_get_drvdata(dev);
 
-    if (!IS_ERR(priv->minipcie_reset_gpio) && priv->minipcie_reset_gpio)
-    {
-        gpiod_set_value_cansleep(priv->minipcie_reset_gpio, 1);
+	if (IS_ERR_OR_NULL(priv->minipcie_reset_gpio))
+		return -ENODEV;
 
-        msleep(priv->timing_interval);
+	if (!mutex_trylock(&priv->lock)) {
+		dev_warn(dev, "[RESET] Operation in progress, ignoring duplicate trigger.\n");
+		return -EBUSY;
+	}
 
-        gpiod_set_value_cansleep(priv->minipcie_reset_gpio, 0);
-    }
+	gpiod_set_value_cansleep(priv->minipcie_reset_gpio, 1);
+	msleep(priv->timing_interval);
+	gpiod_set_value_cansleep(priv->minipcie_reset_gpio, 0);
 
-    return count;
+	mutex_unlock(&priv->lock);
+	return count;
 }
-static DEVICE_ATTR(minipcie_reset, S_IWUSR|S_IWGRP, NULL, minipcie_reset_store);
+static DEVICE_ATTR(minipcie_reset, 0220, NULL, minipcie_reset_store);
+
+static ssize_t minicard_reboot_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
+{
+	struct misc_adv_gpio *priv = dev_get_drvdata(dev);
+
+	if (IS_ERR_OR_NULL(priv->minicard_reboot_gpio))
+		return -ENODEV;
+
+	if (!mutex_trylock(&priv->lock)) {
+		dev_warn(dev, "[REBOOT] Operation in progress, ignoring duplicate trigger.\n");
+		return -EBUSY;
+	}
+
+	gpiod_set_value_cansleep(priv->minicard_reboot_gpio, 0);
+	msleep(20);
+	gpiod_set_value_cansleep(priv->minicard_reboot_gpio, 1);
+	msleep(priv->timing_interval);
+	gpiod_set_value_cansleep(priv->minicard_reboot_gpio, 0);
+
+	mutex_unlock(&priv->lock);
+	return count;
+}
+static DEVICE_ATTR(minicard_reboot, 0220, NULL, minicard_reboot_store);
+
+static ssize_t minicard_pwr_en_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct misc_adv_gpio *priv = dev_get_drvdata(dev);
+	int val;
+
+	if (IS_ERR_OR_NULL(priv->minicard_pwr_en_gpio))
+		return -ENODEV;
+
+	val = gpiod_get_value_cansleep(priv->minicard_pwr_en_gpio);
+	return sysfs_emit(buf, "%d\n", val);
+}
+
+static ssize_t minicard_pwr_en_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
+{
+	struct misc_adv_gpio *priv = dev_get_drvdata(dev);
+	unsigned int val;
+
+	if (IS_ERR_OR_NULL(priv->minicard_pwr_en_gpio))
+		return -ENODEV;
+
+	if (kstrtouint(buf, 10, &val) < 0 || val > 2)
+		return -EINVAL;
+
+	if (!mutex_trylock(&priv->lock)) {
+		dev_warn(dev, "[PWR_EN] Operation in progress, ignoring duplicate trigger.\n");
+		return -EBUSY;
+	}
+
+	if (val == 1) {
+		dev_info(dev, "[PWR_EN] Pulling HIGH (4G power OFF).\n");
+		gpiod_set_value_cansleep(priv->minicard_pwr_en_gpio, 1);
+	} else if (val == 0) {
+		dev_info(dev, "[PWR_EN] Pulling LOW (4G power ON).\n");
+		gpiod_set_value_cansleep(priv->minicard_pwr_en_gpio, 0);
+	} else if (val == 2) {
+		dev_info(dev, "[PWR_EN] Power cycling 4G module (800ms OFF -> ON)...\n");
+		gpiod_set_value_cansleep(priv->minicard_pwr_en_gpio, 1);
+		msleep(800);
+		gpiod_set_value_cansleep(priv->minicard_pwr_en_gpio, 0);
+		dev_info(dev, "[PWR_EN] Power cycle done.\n");
+	}
+
+	mutex_unlock(&priv->lock);
+	return count;
+}
+static DEVICE_ATTR(minicard_pwr_en, 0664, minicard_pwr_en_show, minicard_pwr_en_store);
+
 
 static int misc_adv_gpio_probe(struct platform_device *pdev)
 {
@@ -63,10 +171,24 @@ static int misc_adv_gpio_probe(struct platform_device *pdev)
     struct misc_adv_gpio *priv;
     int i;
 
+    pmic_pdev = misc_find_pmic_device();
+    if (!pmic_pdev) {
+        dev_info(&pdev->dev, "bd71847-pmic not ready, deferring probe\n");
+        return -EPROBE_DEFER;
+    }
+
+    link = device_link_add(&pdev->dev, pmic_pdev, DL_FLAG_STATELESS | DL_FLAG_PM_RUNTIME);
+    put_device(pmic_pdev);
+    if (!link) {
+        dev_err(&pdev->dev, "Failed to create device link\n");
+        return -EINVAL;
+    }
+
     priv = devm_kzalloc(dev, sizeof(struct misc_adv_gpio), GFP_KERNEL);
     if (!priv)
 		return -ENOMEM;
-    
+
+    mutex_init(&priv->lock);
     np = dev->of_node;
 
     if (of_property_read_u32(np, "timing-interval", &priv->timing_interval))
@@ -129,19 +251,17 @@ static int misc_adv_gpio_probe(struct platform_device *pdev)
     }
     platform_set_drvdata(pdev, priv);
 
-    pmic_pdev = misc_find_pmic_device();
-    if (!pmic_pdev) {
-        dev_info(&pdev->dev, "bd71847-pmic not ready, deferring probe\n");
-        return -EPROBE_DEFER;
+    priv->minicard_pwr_en_gpio = devm_gpiod_get_optional(dev, "minicard-pwr-en", GPIOD_OUT_LOW);
+    if (!IS_ERR_OR_NULL(priv->minicard_pwr_en_gpio)) {
+	device_create_file(dev, &dev_attr_minicard_pwr_en);
     }
 
-    link = device_link_add(&pdev->dev, pmic_pdev, DL_FLAG_STATELESS | DL_FLAG_PM_RUNTIME);
-    put_device(pmic_pdev);
-    if (!link) {
-        dev_err(&pdev->dev, "Failed to create device link\n");
-        return -EINVAL;
+    priv->minicard_reboot_gpio = devm_gpiod_get_optional(dev, "minicard-reboot", GPIOD_OUT_LOW);
+    if (!IS_ERR_OR_NULL(priv->minicard_reboot_gpio)) {
+	device_create_file(dev, &dev_attr_minicard_reboot);
     }
 
+    g_misc_adv_gpio = priv;
 	return 0;
 }
 
