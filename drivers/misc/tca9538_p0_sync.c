@@ -10,6 +10,7 @@
 #include <linux/fs.h>
 #include <linux/uaccess.h>
 #include <linux/err.h>
+#include <linux/irq.h>
 #include "tca9538_p0_sync.h"
 
 #define MINICARD_REBOOT_PATH "/sys/devices/platform/misc-adv-gpio/minicard_reboot"
@@ -228,6 +229,7 @@ static int tca9538_sync_probe(struct platform_device *pdev)
 	struct device *dev = &pdev->dev;
 	struct tca9538_sync_data *data;
 	int ret, init_trig, init_p0;
+	unsigned long irq_flags;
 
 	dev_info(dev, "[BOOT-INIT] Probing advantech,tca9538-p0-sync BEFORE 4G USB enumeration...\n");
 	
@@ -295,15 +297,28 @@ static int tca9538_sync_probe(struct platform_device *pdev)
 	}
 
 	/* 5. 注册双边沿中断 */
-	data->irq = gpiod_to_irq(data->trigger_gpio);
+	data->irq = platform_get_irq(pdev, 0);
+	if (data->irq == -EPROBE_DEFER)
+		return dev_err_probe(dev, data->irq,
+				     "[BOOT-INIT] DTS IRQ not ready, deferring...\n");
+	if (data->irq < 0) {
+
+		dev_info(dev, "[BOOT-INIT] No DTS interrupts, fallback to gpiod_to_irq()\n");
+		data->irq = gpiod_to_irq(data->trigger_gpio);
+	}
 	if (data->irq < 0) {
 		dev_err(dev, "[BOOT-INIT] Failed to get IRQ from SAI2_TXD0: %d\n", data->irq);
 		return data->irq;
 	}
 
+	irq_flags = irq_get_trigger_type(data->irq);
+	if (irq_flags == IRQ_TYPE_NONE)
+		irq_flags = IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING;
+	irq_flags |= IRQF_ONESHOT;
+
 	ret = devm_request_threaded_irq(dev, data->irq,
 					NULL, tca9538_sync_irq_thread,
-					IRQF_TRIGGER_RISING | IRQF_TRIGGER_FALLING | IRQF_ONESHOT,
+					irq_flags,
 					"tca9538-p0-sync", data);
 	if (ret) {
 		dev_err(dev, "[BOOT-INIT] Failed to request IRQ %d: %d\n", data->irq, ret);
@@ -322,8 +337,8 @@ static int tca9538_sync_probe(struct platform_device *pdev)
 		return ret;
 	}
 
-	dev_info(dev, "[BOOT-INIT] Driver ready! IRQ=%d | Dev=%s | Sysfs=/sys/devices/platform/tca9538-p0-sync/p0_state\n",
-		 data->irq, SYNC_DEV_PATH);
+	dev_info(dev, "[BOOT-INIT] Driver ready! IRQ=%d trigger=0x%lx | Dev=%s | Sysfs=/sys/devices/platform/tca9538-p0-sync/p0_state\n",
+            data->irq, irq_flags & IRQF_TRIGGER_MASK, SYNC_DEV_PATH);
 	return 0;
 }
 
