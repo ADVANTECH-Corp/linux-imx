@@ -23,12 +23,13 @@
 #define MISC_ADV_GPIO_MODNAME		"misc-adv-gpio"
 
 struct misc_adv_gpio {
-	struct gpio_descs *sleep_gpios;
+    struct gpio_descs *sleep_gpios;
     struct gpio_desc *minipcie_reset_gpio;
     struct gpio_desc *minicard_pwr_en_gpio;
     struct gpio_desc *minicard_reboot_gpio;
     struct mutex lock;
-	int timing_interval;
+    unsigned int last_cmd;
+    int timing_interval;
 };
 
 static int pmic_match(struct device *dev, const void *data)
@@ -69,26 +70,61 @@ bool misc_adv_gpio_is_ready(void)
 }
 EXPORT_SYMBOL_GPL(misc_adv_gpio_is_ready);
 
-static ssize_t minipcie_reset_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
+static ssize_t minicard_reset_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
 	struct misc_adv_gpio *priv = dev_get_drvdata(dev);
+	int val;
 
 	if (IS_ERR_OR_NULL(priv->minipcie_reset_gpio))
 		return -ENODEV;
+
+	if (priv->last_cmd == 2)
+		return sysfs_emit(buf, "2\n");
+
+	val = gpiod_get_value_cansleep(priv->minipcie_reset_gpio);
+	return sysfs_emit(buf, "%d\n", !val);
+}
+
+static ssize_t minipcie_reset_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
+{
+    struct misc_adv_gpio *priv = dev_get_drvdata(dev);
+    unsigned int val;
+    int ret;
+
+	if (IS_ERR_OR_NULL(priv->minipcie_reset_gpio))
+		return -ENODEV;
+
+	ret=kstrtouint(buf, 10, &val);
+    if (ret)
+        return ret;
 
 	if (!mutex_trylock(&priv->lock)) {
 		dev_warn(dev, "[RESET] Operation in progress, ignoring duplicate trigger.\n");
 		return -EBUSY;
 	}
 
-	gpiod_set_value_cansleep(priv->minipcie_reset_gpio, 1);
-	msleep(priv->timing_interval);
-	gpiod_set_value_cansleep(priv->minipcie_reset_gpio, 0);
+	if (val == 1) {
+		dev_info(dev, "[RESET] Pulling HIGH .\n");
+		gpiod_set_value_cansleep(priv->minipcie_reset_gpio, 0);
+	} else if (val == 0) {
+		dev_info(dev, "[RESET] Pulling LOW .\n");
+		gpiod_set_value_cansleep(priv->minipcie_reset_gpio, 1);
+	} else if (val == 2) {
+		dev_info(dev, "[RESET] RESET 4G module (200ms HIGH -> LOW -> HIGH)...\n");
+		gpiod_set_value_cansleep(priv->minipcie_reset_gpio, 0);
+		msleep(200);
+		gpiod_set_value_cansleep(priv->minipcie_reset_gpio, 1);
+		msleep(200);
+		gpiod_set_value_cansleep(priv->minipcie_reset_gpio, 0);
+		dev_info(dev, "[RESET] RESET done.\n");
+	}
+
+	priv->last_cmd = val;
 
 	mutex_unlock(&priv->lock);
 	return count;
 }
-static DEVICE_ATTR(minipcie_reset, 0220, NULL, minipcie_reset_store);
+static DEVICE_ATTR(minipcie_reset, 0664, minicard_reset_show, minipcie_reset_store);
 
 static ssize_t minicard_reboot_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
 {
@@ -159,7 +195,6 @@ static ssize_t minicard_pwr_en_store(struct device *dev, struct device_attribute
 	return count;
 }
 static DEVICE_ATTR(minicard_pwr_en, 0664, minicard_pwr_en_show, minicard_pwr_en_store);
-
 
 static int misc_adv_gpio_probe(struct platform_device *pdev)
 {
