@@ -114,15 +114,15 @@
 	    compatible = "advantech,tca9538-p0-sync";
 
 	    pinctrl-names = "default";
-	    pinctrl-0 = <&pinctrl_sai2_irq>;
+	    pinctrl-0 = <&pinctrl_sai2_irq>, <&pinctrl_sim_sel_p0>;
 
 	    trigger-gpios = <&gpio4 26 GPIO_ACTIVE_HIGH>;
 
 	    interrupt-parent = <&gpio4>;
 	    interrupts = <26 IRQ_TYPE_EDGE_BOTH>;
 
-	    /* U14: PCA9538@0x73 的 P0 */
-	    p0-gpios = <&gpio_exp1 0 GPIO_ACTIVE_HIGH>;
+	    /* SIM Channel Selection U14 PCA9538 P0 -> SAI1_RXD6 / GPIO4_IO8 */
+	    p0-gpios = <&gpio4 8 GPIO_ACTIVE_HIGH>;
 
 	    debounce-ms = <20>;
 	    init-delay-ms = <100>;
@@ -315,6 +315,12 @@
 		>;
 	};
 
+	pinctrl_sim_sel_p0: simselp0grp {
+		fsl,pins = <
+			MX8MM_IOMUXC_SAI1_RXD6_GPIO4_IO8	0x16
+		>;
+	};
+
         pinctrl_hog: hoggrp {
 		fsl,pins = <
 			MX8MM_IOMUXC_ECSPI2_MOSI_GPIO5_IO11		0x116	/* MAC_RXER */
@@ -373,7 +379,6 @@
 			MX8MM_IOMUXC_SD1_RESET_B_GPIO2_IO10		0x41	/* W_WLAN_RST_1V8 */
 			MX8MM_IOMUXC_SD1_DATA7_GPIO2_IO9		0x41	/* W_BT_RST_1V8 */
 
-			MX8MM_IOMUXC_SAI1_RXD6_GPIO4_IO8		0x116	/* W_BT/15.4_WAKE_OUT_1V8 */
 			MX8MM_IOMUXC_SAI1_RXD4_GPIO4_IO6		0x41	/* W_BT/15.4_WAKE_IN_1V8 */
 			MX8MM_IOMUXC_SAI1_TXD5_GPIO4_IO17		0x41	/* W_WLAN_WAKE_IN_1V8 */
 			MX8MM_IOMUXC_SAI2_MCLK_GPIO4_IO27		0x116	/* W_WLAN_WAKE_OUT_1V8 */

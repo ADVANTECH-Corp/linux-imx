@@ -21,7 +21,7 @@ extern bool misc_adv_gpio_is_ready(void);
 struct tca9538_sync_data {
 	struct device *dev;
 	struct gpio_desc *trigger_gpio; /* AC22: SAI2_TXD0 */
-	struct gpio_desc *p0_gpio;      /* U14: PCA9538 P0 */
+	struct gpio_desc *p0_gpio;      /* SAI1_RXD6 -> GPIO4_IO8: SIM Channel Selection */
 	u32 debounce_ms;
 	u32 init_delay_ms;
 	int irq;
@@ -50,7 +50,7 @@ static int trigger_minicard_reboot_sysfs(struct tca9538_sync_data *data)
 /*
  * 公共 Set 接口（供 中断、Sysfs、IOCTL 三方共用）：
  * 1. 若当前状态与目标状态一致 -> 不操作，返回 -EALREADY 提醒
- * 2. 若状态不一致 -> 先改变 U14 P0 电平，再立即触发 minicard_reboot 重启 4G 模组
+ * 2. 若状态不一致 -> 先改变 SIM_SEL(GPIO4_IO8) 电平，再立即触发 minicard_reboot 重启 4G 模组
  */
 static int tca9538_set_p0_common(struct tca9538_sync_data *data, int target_val, const char *caller)
 {
@@ -67,21 +67,21 @@ static int tca9538_set_p0_common(struct tca9538_sync_data *data, int target_val,
 	cur_val = gpiod_get_value_cansleep(data->p0_gpio);
 	if (cur_val < 0) {
 		mutex_unlock(&data->lock);
-		dev_err(data->dev, "[%s-SET] Failed to read current U14 P0: %d\n",
+		dev_err(data->dev, "[%s-SET] Failed to read current SIM_SEL(GPIO4_IO8): %d\n",
 			caller, cur_val);
 		return cur_val;
 	}
 
 	if (cur_val == target_val) {
 		mutex_unlock(&data->lock);
-		dev_warn(data->dev, "[%s-SET] Rejected: U14 P0 is already %d! Returning -EALREADY.\n",
+		dev_warn(data->dev, "[%s-SET] Rejected: SIM_SEL(GPIO4_IO8) is already %d! Returning -EALREADY.\n",
 			 caller, cur_val);
 		return -EALREADY;
 	}
 
-	/* Step 1: 切换 U14 P0 (SIM 通道切换脚) 电平 */
+	/* Step 1: 切换 SIM_SEL(GPIO4_IO8) (SIM 通道切换脚) 电平 */
 	gpiod_set_value_cansleep(data->p0_gpio, target_val);
-	dev_info(data->dev, "[%s-SET] Step 1: Changed U14 P0: %d -> %d (readback=%d)\n",
+	dev_info(data->dev, "[%s-SET] Step 1: Changed SIM_SEL(GPIO4_IO8): %d -> %d (readback=%d)\n",
 		 caller, cur_val, target_val, gpiod_get_value_cansleep(data->p0_gpio));
 
 	/* Step 2: 立即触发 minicard_reboot 重启 4G 模组使新 SIM 生效 */
@@ -124,7 +124,7 @@ static irqreturn_t tca9538_sync_irq_thread(int irq, void *dev_id)
 	/* 直接复用公共设置逻辑：状态一致会自动忽略，不一致则切 P0 + 重启 4G */
 	ret = tca9538_set_p0_common(data, trig_val, "IRQ");
 	if (ret == -EALREADY)
-		dev_info(data->dev, "[IRQ] U14 P0 already matches SAI2_TXD0 (%d), no reboot needed.\n",
+		dev_info(data->dev, "[IRQ] SIM_SEL(GPIO4_IO8) already matches SAI2_TXD0 (%d), no reboot needed.\n",
 			 trig_val);
 
 	return IRQ_HANDLED;
@@ -143,11 +143,11 @@ static ssize_t p0_state_show(struct device *dev,
 	mutex_unlock(&data->lock);
 
 	if (val < 0) {
-		dev_err(dev, "[SYSFS-GET] Read U14 P0 failed: %d\n", val);
+		dev_err(dev, "[SYSFS-GET] Read SIM_SEL(GPIO4_IO8) failed: %d\n", val);
 		return val;
 	}
 
-	dev_info(dev, "[SYSFS-GET] U14 P0 = %d\n", val);
+	dev_info(dev, "[SYSFS-GET] SIM_SEL(GPIO4_IO8) = %d\n", val);
 	return sysfs_emit(buf, "%d\n", val);
 }
 
@@ -195,11 +195,11 @@ static long tca9538_sync_ioctl(struct file *file, unsigned int cmd, unsigned lon
 		mutex_unlock(&data->lock);
 
 		if (val < 0) {
-			dev_err(data->dev, "[IOCTL-GET] Read U14 P0 failed: %d\n", val);
+			dev_err(data->dev, "[IOCTL-GET] Read SIM_SEL(GPIO4_IO8) failed: %d\n", val);
 			return val;
 		}
 
-		dev_info(data->dev, "[IOCTL-GET] U14 P0 = %d\n", val);
+		dev_info(data->dev, "[IOCTL-GET] SIM_SEL(GPIO4_IO8) = %d\n", val);
 		if (copy_to_user((int __user *)arg, &val, sizeof(val)))
 			return -EFAULT;
 		return 0;
@@ -259,38 +259,40 @@ static int tca9538_sync_probe(struct platform_device *pdev)
 		return dev_err_probe(dev, PTR_ERR(data->trigger_gpio),
 				     "[BOOT-INIT] Failed to get SAI2_TXD0 (trigger-gpios)\n");
 
-	/* 3. 获取 U14 (PCA9538@0x73 P0)，使用 GPIOD_ASIS 保留硬件上电默认电平 */
+	/* 3. 获取 SAI1_RXD6 / GPIO4_IO8，使用 GPIOD_ASIS 保留硬件上电默认电平 */
 	data->p0_gpio = devm_gpiod_get(dev, "p0", GPIOD_ASIS);
 	if (IS_ERR(data->p0_gpio))
 		return dev_err_probe(dev, PTR_ERR(data->p0_gpio),
-				     "[BOOT-INIT] Failed to get U14 P0 (p0-gpios), deferring...\n");
+				     "[BOOT-INIT] Failed to get SIM_SEL(GPIO4_IO8) (p0-gpios), deferring...\n");
 
-	/* 确保 U14 P0 方向为输出，同时读取当前硬件上电默认电平 */
+	/* 确保 SIM_SEL(GPIO4_IO8) 方向为输出，同时读取当前硬件上电默认电平 */
 	init_p0 = gpiod_get_value_cansleep(data->p0_gpio);
-	if (init_p0 < 0)
-		init_p0 = 1;
+	if (init_p0 < 0) {
+		dev_err(dev, "[BOOT-INIT] Failed to read SIM_SEL initial level: %d (no guessing)\n", init_p0);
+		return init_p0;
+	}
 	gpiod_direction_output(data->p0_gpio, init_p0);
 
 	/* 4. 上电初始化逻辑：读取 AC22 (SAI2_TXD0)，高则不动，低则立即把 P0 拉低 */
 	init_trig = gpiod_get_value_cansleep(data->trigger_gpio);
-	dev_info(dev, "[BOOT-INIT] Hardware initial state -> AC22(SAI2_TXD0)=%d, U14_P0(current)=%d\n",
+	dev_info(dev, "[BOOT-INIT] Hardware initial state -> AC22(SAI2_TXD0)=%d, SIM_SEL(current)=%d\n",
 		 init_trig, init_p0);
 
 	if (init_trig == 0) {
 		if (init_p0 == 0) {
 			/* U-Boot 已提前拉低成功，状态已对齐，无需重启 4G 模组 */
-			dev_info(dev, "[BOOT-INIT] U14 P0 is already LOW (synced by U-Boot), no reboot needed.\n");
+			dev_info(dev, "[BOOT-INIT] SIM_SEL(GPIO4_IO8) is already LOW (synced by U-Boot), no reboot needed.\n");
 		} else {
-			/* 兜底逻辑：U-Boot 未能提前对齐（U14 P0 仍为 1），立即拉低并重启一次 4G 模组 */
-			dev_warn(dev, "[BOOT-INIT] U14 P0 is still HIGH (%d)! Pulling LOW and triggering fallback 4G reboot...\n",
+			/* 兜底逻辑：U-Boot 未能提前对齐（SIM_SEL(GPIO4_IO8) 仍为 1），立即拉低并重启一次 4G 模组 */
+			dev_warn(dev, "[BOOT-INIT] SIM_SEL(GPIO4_IO8) is still HIGH (%d)! Pulling LOW and triggering fallback 4G reboot...\n",
 				 init_p0);
 			gpiod_set_value_cansleep(data->p0_gpio, 0);
-			dev_info(dev, "[BOOT-INIT] U14 P0 pulled LOW (readback=%d), triggering minicard_reboot...\n",
+			dev_info(dev, "[BOOT-INIT] SIM_SEL(GPIO4_IO8) pulled LOW (readback=%d), triggering minicard_reboot...\n",
 				 gpiod_get_value_cansleep(data->p0_gpio));
 			trigger_minicard_reboot_sysfs(data);
 		}
 	} else if (init_trig > 0) {
-		dev_info(dev, "[BOOT-INIT] SAI2_TXD0 is HIGH! Keeping U14 P0 state (%d) untouched.\n",
+		dev_info(dev, "[BOOT-INIT] SAI2_TXD0 is HIGH! Keeping SIM_SEL(GPIO4_IO8) state (%d) untouched.\n",
 			 init_p0);
 	} else {
 		dev_err(dev, "[BOOT-INIT] Failed to read SAI2_TXD0 initial value: %d\n", init_trig);
@@ -384,5 +386,5 @@ module_exit(tca9538_sync_exit);
 
 MODULE_LICENSE("GPL");
 MODULE_AUTHOR("Advantech");
-MODULE_DESCRIPTION("i.MX8MM Early SAI2_TXD0 & U14 PCA9538 P0 Sync Driver");
+MODULE_DESCRIPTION("i.MX8MM SAI2_TXD0 IRQ -> SAI1_RXD6(GPIO4_IO8) SIM select sync");
 
