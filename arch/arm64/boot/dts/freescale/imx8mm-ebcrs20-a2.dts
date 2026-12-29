@@ -267,13 +267,6 @@
 	vqmmc-supply = <&reg_vqmmc_wifi>;
 
 	status = "okay";
-
-	wifi_wake_host {
-		compatible = "nxp,wifi-wake-host";
-		interrupt-parent = <&gpio4>;
-		interrupts = <8 IRQ_TYPE_EDGE_FALLING>;
-		interrupt-names = "host-wake";
-	};
 };
 
 &usdhc3 {
