@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+/*
+ * Copyright 2019-2020 NXP
+ */
+
+/dts-v1/;
+
+#include "imx8mm-ebcrs20-a2-base.dtsi"
+#include "imx8mm-tianma-p1210xgf1ma00.dtsi"
+
+/ {
+	model = "Advantech RISC Single Board (y6.0 tianma 120P)";
+	compatible = "fsl,imx8mm-evk", "fsl,imx8mm";
+
+	board {
+		compatible = "proc-board";
+		board-type = "ebc-rs20 A2 tianma 120P";
+		board-cpu = "IMX8MM";
+	};
+};
